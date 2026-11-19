@@ -1,17 +1,3 @@
-"""
-Core Machine Learning Engine for Handwriting & Signature Identification.
-
-Optimized for both single-line handwriting strips (e.g. 726x49) and full-page /
-signature images using text-independent writer identification features:
-1. Preprocessing: Grayscale -> Otsu Binarization -> Ink Bounding-Box Crop -> Height-Normalized Resize (64px)
-2. Feature Extraction:
-   - Global Stroke Orientation Histogram (36 bins, 5-degree resolution)
-   - Upper / Middle / Lower Zone Orientation & Density (ascenders, body, descenders)
-   - Horizontal & Vertical Run-Length Distributions (stroke thickness & letter spacing)
-   - Multi-distance GLCM & Micro-texture (LBP-style neighbor transitions)
-3. Classification: Leak-free Scikit-Learn Pipeline (StandardScaler + SVM RBF / Random Forest)
-"""
-
 from __future__ import annotations
 
 import io
@@ -22,16 +8,18 @@ from typing import Any
 import joblib
 import numpy as np
 from PIL import Image, ImageOps
-from scipy.ndimage import sobel
+from scipy.ndimage import find_objects, label, maximum_filter, sobel, uniform_filter
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
 from sklearn.model_selection import StratifiedKFold
+from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import LabelEncoder, StandardScaler
 from sklearn.svm import SVC
 
 SUPPORTED_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+SUPPORTED_ALGORITHMS = ("svm", "rf", "mlp")
 NORM_HEIGHT = 64
 MAX_WIDTH = 512
 
@@ -81,6 +69,128 @@ def otsu_threshold(gray: np.ndarray) -> int:
     return int(round(np.mean(best_thresholds))) if best_thresholds else 128
 
 
+def _remove_ruled_lines_and_borders(ink_mask: np.ndarray) -> np.ndarray:
+    """
+    Suppress notebook ruled lines (including slightly tilted/broken lines),
+    dark outer borders, isolated header/footer bands, and edge fragments
+    without erasing crossing handwriting strokes.
+    """
+    cleaned = ink_mask.copy()
+    h, w = cleaned.shape
+
+    # 1. Clear outer border columns/rows that are mostly dark (e.g. table edges)
+    col_density = cleaned.mean(axis=0)
+    row_density = cleaned.mean(axis=1)
+    edge_cols = max(1, int(0.08 * w))
+    for x in range(edge_cols):
+        if col_density[x] > 0.35:
+            cleaned[:, x] = 0
+    for x in range(w - edge_cols, w):
+        if col_density[x] > 0.35:
+            cleaned[:, x] = 0
+
+    edge_rows = max(1, int(0.08 * h))
+    for y in range(edge_rows):
+        if row_density[y] > 0.35:
+            cleaned[y, :] = 0
+    for y in range(h - edge_rows, h):
+        if row_density[y] > 0.35:
+            cleaned[y, :] = 0
+
+    # 2. Remove tiny speckles and thin border lines near image edges
+    labeled, num_feat = label(cleaned)
+    if num_feat > 0:
+        min_area = max(6, int(0.00003 * h * w))
+        for idx, sl in enumerate(find_objects(labeled), start=1):
+            if sl is None:
+                continue
+            ys, xs = sl
+            comp_h = ys.stop - ys.start
+            comp_w = xs.stop - xs.start
+            area = int((labeled[sl] == idx).sum())
+            touches_edge = (ys.start == 0 or ys.stop == h or xs.start == 0 or xs.stop == w)
+            near_lr_edge = (xs.start <= int(0.05 * w) or xs.stop >= w - int(0.05 * w))
+            if area < min_area:
+                cleaned[sl][labeled[sl] == idx] = 0
+            elif touches_edge and (comp_w <= max(6, int(0.015 * w)) or comp_h <= max(6, int(0.015 * h))):
+                cleaned[sl][labeled[sl] == idx] = 0
+            elif near_lr_edge and comp_w <= max(8, int(0.015 * w)) and comp_h >= int(0.40 * h):
+                cleaned[sl][labeled[sl] == idx] = 0
+
+    # Remove horizontal ruled lines (tolerant to slight tilt & small gaps)
+    line_win = max(61, int(0.12 * w)) | 1
+    if w >= line_win:
+        band_presence = maximum_filter(cleaned.astype(np.float32), size=(5, 1))
+        horiz_density = uniform_filter(band_presence, size=(1, line_win), mode="constant")
+        line_candidates = maximum_filter((horiz_density >= 0.65).astype(np.uint8), size=(1, line_win // 2)) > 0
+
+        max_line_thick = max(6, int(0.03 * h))
+        vert_win = min(h, max(9, max_line_thick * 2 + 1))
+        vert_sum = uniform_filter(cleaned.astype(np.float32), size=(vert_win, 1), mode="constant") * vert_win
+        thin_pixels = vert_sum <= max_line_thick
+        cleaned[line_candidates & thin_pixels] = 0
+
+    # 4. Remove isolated small specks left after line removal
+    labeled2, num_feat2 = label(cleaned)
+    if num_feat2 > 0:
+        counts = np.bincount(labeled2.ravel())
+        min_area = max(8, int(0.00004 * h * w))
+        remove_mask = counts < min_area
+        remove_mask[0] = False
+        cleaned[remove_mask[labeled2]] = 0
+
+    # 5. Keep dominant horizontal text band if an isolated header/footer band exists
+    row_sums = cleaned.sum(axis=1)
+    if row_sums.sum() > 0:
+        active = row_sums > 0
+        padded = np.pad(active, (1, 1), constant_values=False)
+        diff = np.diff(padded.astype(np.int8))
+        b_starts = np.where(diff == 1)[0]
+        b_ends = np.where(diff == -1)[0]
+        merged = []
+        min_gap = max(8, int(0.06 * h))
+        for bs, be in zip(b_starts, b_ends):
+            if merged and (bs - merged[-1][1]) < min_gap:
+                merged[-1] = (merged[-1][0], be)
+            else:
+                merged.append((bs, be))
+        if len(merged) > 1:
+            band_totals = [int(row_sums[bs:be].sum()) for bs, be in merged]
+            total_ink = sum(band_totals)
+            best_idx = int(np.argmax(band_totals))
+            if band_totals[best_idx] / max(total_ink, 1) >= 0.65:
+                bs, be = merged[best_idx]
+                new_cleaned = np.zeros_like(cleaned)
+                new_cleaned[bs:be, :] = cleaned[bs:be, :]
+                cleaned = new_cleaned
+
+    # 6. Trim tiny isolated horizontal fragments separated by a large blank gap (> 15% of width)
+    col_sums = cleaned.sum(axis=0)
+    if col_sums.sum() > 0:
+        active = col_sums > 0
+        padded = np.pad(active, (1, 1), constant_values=False)
+        diff = np.diff(padded.astype(np.int8))
+        c_starts = np.where(diff == 1)[0]
+        c_ends = np.where(diff == -1)[0]
+        merged_c = []
+        min_c_gap = max(20, int(0.15 * w))
+        for cs, ce in zip(c_starts, c_ends):
+            if merged_c and (cs - merged_c[-1][1]) < min_c_gap:
+                merged_c[-1] = (merged_c[-1][0], ce)
+            else:
+                merged_c.append((cs, ce))
+        if len(merged_c) > 1:
+            total_ink = int(col_sums.sum())
+            keep = np.zeros_like(cleaned)
+            for cs, ce in merged_c:
+                if int(col_sums[cs:ce].sum()) / max(total_ink, 1) >= 0.05:
+                    keep[:, cs:ce] = cleaned[:, cs:ce]
+            if keep.sum() > 0:
+                cleaned = keep
+
+    return cleaned
+
+
 def preprocess_image(
     image_source: str | bytes | io.BytesIO,
     norm_height: int = NORM_HEIGHT,
@@ -103,20 +213,23 @@ def preprocess_image(
         pil_img = Image.open(image_source)
 
     pil_img = ImageOps.exif_transpose(pil_img).convert("L")
-    gray = np.array(pil_img, dtype=np.uint8)
+    gray = np.array(pil_img, dtype=np.float32)
 
-    thresh = otsu_threshold(gray)
-    ink_mask = (gray <= thresh).astype(np.uint8)
+    # Local adaptive thresholding to handle uneven lighting and camera shadows
+    win_size = max(21, min(61, (min(gray.shape) // 4) | 1))
+    local_mean = uniform_filter(gray, size=win_size, mode="nearest")
+    diff = local_mean - gray
+    ink_mask = (diff > 16.0).astype(np.uint8)
 
-    # Fallback if image has light strokes on dark background
-    if ink_mask.mean() > 0.65:
-        ink_mask = (gray > thresh).astype(np.uint8)
-        gray_inv = gray.astype(np.float32) / 255.0
+    # Fallback to Otsu if adaptive mask captures almost nothing (e.g. very low-contrast scan)
+    if ink_mask.mean() < 0.005:
+        thresh = otsu_threshold(gray.astype(np.uint8))
+        ink_mask = (gray <= thresh).astype(np.uint8)
+        ink_mask = _remove_ruled_lines_and_borders(ink_mask)
+        gray_inv = np.clip((255.0 - gray) / 255.0, 0.0, 1.0) * ink_mask
     else:
-        gray_inv = (255.0 - gray.astype(np.float32)) / 255.0
-
-    # Zero out background noise below threshold
-    gray_inv = gray_inv * ink_mask
+        ink_mask = _remove_ruled_lines_and_borders(ink_mask)
+        gray_inv = np.clip(diff / 128.0, 0.0, 1.0) * ink_mask
 
     ys, xs = np.where(ink_mask > 0)
     if len(ys) > 0 and len(xs) > 0:
@@ -150,7 +263,7 @@ def preprocess_image(
     )
 
     gray_norm = np.array(gray_pil, dtype=np.float32) / 255.0
-    binary_norm = (np.array(bin_pil) > 100).astype(np.float32)
+    binary_norm = (np.array(bin_pil) > 75).astype(np.float32)
     return gray_norm, binary_norm, aspect_ratio
 
 
@@ -303,12 +416,24 @@ def load_dataset(dataset_dir: str) -> tuple[np.ndarray, np.ndarray, dict[str, in
 
 def build_pipeline(algorithm: str = "svm", min_class_count: int = 3) -> Pipeline:
     """Create a leak-free Scikit-Learn Pipeline with StandardScaler inside."""
-    if algorithm == "rf":
+    algo = algorithm.lower()
+    if algo == "rf":
         clf = RandomForestClassifier(
             n_estimators=250,
             random_state=42,
             class_weight="balanced",
             n_jobs=-1,
+        )
+    elif algo in ("mlp", "dl"):
+        clf = MLPClassifier(
+            hidden_layer_sizes=(256, 128, 64),
+            activation="relu",
+            solver="adam",
+            alpha=1e-3,
+            batch_size="auto",
+            learning_rate_init=1e-3,
+            max_iter=500,
+            random_state=42,
         )
     else:
         base_svc = SVC(
@@ -364,7 +489,7 @@ def train_and_save(
         "algorithm": algorithm,
         "feature_dim": int(X.shape[1]),
     }
-    joblib.dump(artifact, model_path)
+    joblib.dump(artifact, model_path, compress=3)
 
     return {
         "total_samples": int(len(y)),
@@ -381,7 +506,7 @@ def evaluate_dataset(
     n_splits: int = 5,
     preloaded: tuple[np.ndarray, np.ndarray, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate SVM vs Random Forest using Stratified K-Fold (leak-free via Pipeline)."""
+    """Evaluate SVM, Random Forest, and Deep Learning (MLP) using Stratified K-Fold (leak-free via Pipeline)."""
     X, y, sample_counts = preloaded if preloaded is not None else load_dataset(dataset_dir)
     if len(sample_counts) < 2:
         raise ValueError("Minimal dibutuhkan 2 pemilik berbeda untuk evaluasi.")
@@ -400,7 +525,7 @@ def evaluate_dataset(
         "models": {},
     }
 
-    for algo_name in ("svm", "rf"):
+    for algo_name in SUPPORTED_ALGORITHMS:
         skf = StratifiedKFold(n_splits=actual_splits, shuffle=True, random_state=42)
         y_true_all, y_pred_all = [], []
 

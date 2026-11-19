@@ -11,7 +11,14 @@ Usage:
 import argparse
 import os
 
-from ml_engine import evaluate_dataset, load_dataset, predict_image, train_and_save
+from ml_engine import (
+    SUPPORTED_ALGORITHMS,
+    SUPPORTED_EXTENSIONS,
+    evaluate_dataset,
+    load_dataset,
+    predict_image,
+    train_and_save,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATASET_DIR = os.path.join(BASE_DIR, "dataset")
@@ -43,17 +50,33 @@ def cmd_train(algorithm: str) -> None:
         print("\n[Info] Evaluasi dilewati karena ada pemilik yang jumlah gambarnya < 2.")
 
 
-def cmd_predict(image_path: str) -> None:
-    if not os.path.exists(image_path):
-        print(f"File tidak ditemukan: {image_path}")
+def _print_prediction(image_path: str, top_k: int = 5) -> None:
+    result = predict_image(image_path, MODEL_PATH)
+    print(f"\n=== Hasil Prediksi: {os.path.basename(image_path)} ===")
+    print(f"Pemilik Terdeteksi: {result.predicted_name} ({result.confidence:.2f}%)")
+    print(f"Top-{top_k} Rincian Skor:")
+    for item in result.scores[:top_k]:
+        print(f"  - {item['name']}: {item['probability']:.2f}%")
+
+
+def cmd_predict(target_path: str) -> None:
+    if not os.path.exists(target_path):
+        print(f"File atau folder tidak ditemukan: {target_path}")
         return
 
-    result = predict_image(image_path, MODEL_PATH)
-    print("\n=== Hasil Prediksi ===")
-    print(f"Pemilik Terdeteksi: {result.predicted_name} ({result.confidence:.2f}%)")
-    print("Rincian Skor:")
-    for item in result.scores:
-        print(f"  - {item['name']}: {item['probability']:.2f}%")
+    if os.path.isdir(target_path):
+        files = [
+            os.path.join(target_path, f)
+            for f in sorted(os.listdir(target_path))
+            if f.lower().endswith(SUPPORTED_EXTENSIONS)
+        ]
+        if not files:
+            print(f"Tidak ada file gambar di folder: {target_path}")
+            return
+        for fpath in files:
+            _print_prediction(fpath)
+    else:
+        _print_prediction(target_path)
 
 
 def main() -> None:
@@ -61,7 +84,12 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     train_parser = subparsers.add_parser("train", help="Latih & evaluasi model dari folder dataset/")
-    train_parser.add_argument("--algo", choices=["svm", "rf"], default="svm", help="Pilih algoritma (default: svm)")
+    train_parser.add_argument(
+        "--algo",
+        choices=list(SUPPORTED_ALGORITHMS),
+        default="svm",
+        help="Pilih algoritma: svm, rf, atau mlp (Deep Learning) (default: svm)",
+    )
 
     pred_parser = subparsers.add_parser("predict", help="Prediksi pemilik dari 1 gambar baru")
     pred_parser.add_argument("image", help="Path ke gambar tulisan tangan / tanda tangan baru")

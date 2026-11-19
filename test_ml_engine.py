@@ -66,8 +66,9 @@ def run_tests() -> None:
         assert feats.shape == (137,), f"Unexpected feature dim: {feats.shape}"
         assert np.all(np.isfinite(feats)), "Features contain NaN or Inf"
 
-        # 2. Test evaluation (SVM vs RF)
+        # 2. Test evaluation (SVM vs RF vs Deep Learning MLP)
         eval_res = evaluate_dataset(dataset_dir, n_splits=5)
+        assert set(eval_res["models"].keys()) == {"svm", "rf", "mlp"}
         print("Evaluation Results (5-Fold CV):")
         for algo, metrics in eval_res["models"].items():
             print(
@@ -76,18 +77,19 @@ def run_tests() -> None:
             )
             assert metrics["accuracy"] >= 0.8, f"Expected high accuracy on distinct synthetic strokes, got {metrics['accuracy']}"
 
-        # 3. Test training & saving
-        train_summary = train_and_save(dataset_dir, model_path, algorithm="svm")
-        print("Train Summary:", train_summary)
-        assert os.path.exists(model_path)
+        # 3. Test training & saving (including Deep Learning MLP)
+        for algo_to_test in ("svm", "mlp"):
+            train_summary = train_and_save(dataset_dir, model_path, algorithm=algo_to_test)
+            print(f"Train Summary ({algo_to_test.upper()}):", train_summary)
+            assert os.path.exists(model_path)
 
-        # 4. Test prediction on unseen test images
-        for expected_owner, style in [("Andi", "andi"), ("Budi", "budi"), ("Citra", "citra")]:
-            test_img = os.path.join(tmp_dir, f"unseen_{expected_owner}.png")
-            _generate_sample_image(test_img, style, seed=999)
-            pred = predict_image(test_img, model_path)
-            print(f"Predict unseen ({expected_owner}) -> {pred.predicted_name} ({pred.confidence}%)")
-            assert pred.predicted_name == expected_owner, f"Expected {expected_owner}, got {pred.predicted_name}"
+            # 4. Test prediction on unseen test images
+            for expected_owner, style in [("Andi", "andi"), ("Budi", "budi"), ("Citra", "citra")]:
+                test_img = os.path.join(tmp_dir, f"unseen_{expected_owner}.png")
+                _generate_sample_image(test_img, style, seed=999)
+                pred = predict_image(test_img, model_path)
+                print(f"[{algo_to_test.upper()}] Predict unseen ({expected_owner}) -> {pred.predicted_name} ({pred.confidence}%)")
+                assert pred.predicted_name == expected_owner, f"Expected {expected_owner}, got {pred.predicted_name}"
 
         print("ALL TESTS PASSED!")
     finally:

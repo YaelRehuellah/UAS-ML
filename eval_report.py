@@ -1,8 +1,7 @@
 """
 Run 5 stratified 80/20 experiments (matching TugasMLD protocol) and print
-Precision, Recall, Accuracy, F1-Score, and Training Time for SVM & Random Forest.
+Precision, Recall, Accuracy, F1-Score, and Training Time for SVM, Random Forest, and Deep Learning (MLP).
 """
-
 import os
 import time
 
@@ -11,7 +10,7 @@ from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_sc
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
 
-from ml_engine import build_pipeline, load_dataset
+from ml_engine import SUPPORTED_ALGORITHMS, build_pipeline, load_dataset
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATASET_DIR = os.path.join(BASE_DIR, "dataset")
@@ -22,8 +21,9 @@ def main() -> None:
     enc = LabelEncoder()
     y_enc = enc.fit_transform(y)
 
-    for algo in ("svm", "rf"):
-        print(f"\n=== {algo.upper()} ===")
+    for algo in SUPPORTED_ALGORITHMS:
+        label_title = "DEEP LEARNING (MLP)" if algo == "mlp" else algo.upper()
+        print(f"\n=== {label_title} ===")
         rows = []
         for exp in range(1, 6):
             X_tr, X_te, y_tr, y_te = train_test_split(
