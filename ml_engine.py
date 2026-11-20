@@ -70,15 +70,11 @@ def otsu_threshold(gray: np.ndarray) -> int:
 
 
 def _remove_ruled_lines_and_borders(ink_mask: np.ndarray) -> np.ndarray:
-    """
-    Suppress notebook ruled lines (including slightly tilted/broken lines),
-    dark outer borders, isolated header/footer bands, and edge fragments
-    without erasing crossing handwriting strokes.
-    """
+
     cleaned = ink_mask.copy()
     h, w = cleaned.shape
 
-    # 1. Clear outer border columns/rows that are mostly dark (e.g. table edges)
+    # Clear outer border columns/rows that are mostly dark (e.g. table edges)
     col_density = cleaned.mean(axis=0)
     row_density = cleaned.mean(axis=1)
     edge_cols = max(1, int(0.08 * w))
@@ -97,7 +93,7 @@ def _remove_ruled_lines_and_borders(ink_mask: np.ndarray) -> np.ndarray:
         if row_density[y] > 0.35:
             cleaned[y, :] = 0
 
-    # 2. Remove tiny speckles and thin border lines near image edges
+    # Remove tiny speckles and thin border lines near image edges
     labeled, num_feat = label(cleaned)
     if num_feat > 0:
         min_area = max(6, int(0.00003 * h * w))
@@ -130,7 +126,7 @@ def _remove_ruled_lines_and_borders(ink_mask: np.ndarray) -> np.ndarray:
         thin_pixels = vert_sum <= max_line_thick
         cleaned[line_candidates & thin_pixels] = 0
 
-    # 4. Remove isolated small specks left after line removal
+    # Remove isolated small specks left after line removal
     labeled2, num_feat2 = label(cleaned)
     if num_feat2 > 0:
         counts = np.bincount(labeled2.ravel())
@@ -139,7 +135,7 @@ def _remove_ruled_lines_and_borders(ink_mask: np.ndarray) -> np.ndarray:
         remove_mask[0] = False
         cleaned[remove_mask[labeled2]] = 0
 
-    # 5. Keep dominant horizontal text band if an isolated header/footer band exists
+    # Keep dominant horizontal text band if an isolated header/footer band exists
     row_sums = cleaned.sum(axis=1)
     if row_sums.sum() > 0:
         active = row_sums > 0
@@ -164,7 +160,7 @@ def _remove_ruled_lines_and_borders(ink_mask: np.ndarray) -> np.ndarray:
                 new_cleaned[bs:be, :] = cleaned[bs:be, :]
                 cleaned = new_cleaned
 
-    # 6. Trim tiny isolated horizontal fragments separated by a large blank gap (> 15% of width)
+    # Trim tiny isolated horizontal fragments separated by a large blank gap (> 15% of width)
     col_sums = cleaned.sum(axis=0)
     if col_sums.sum() > 0:
         active = col_sums > 0
@@ -196,15 +192,7 @@ def preprocess_image(
     norm_height: int = NORM_HEIGHT,
     max_width: int = MAX_WIDTH,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """
-    Load an image, binarize ink strokes, crop tightly to ink bounding box,
-    and normalize height (preserving stroke detail on wide line strips).
 
-    Returns:
-        gray_norm: Inverted grayscale ink intensity in [0.0, 1.0] (1.0 = darkest ink).
-        binary_norm: Binary ink mask in {0.0, 1.0} (1.0 = ink).
-        aspect_ratio: Width / height ratio of the cropped ink region.
-    """
     if isinstance(image_source, (bytes, bytearray)):
         pil_img = Image.open(io.BytesIO(image_source))
     elif isinstance(image_source, io.BytesIO):
@@ -322,10 +310,7 @@ def _extract_run_length_features(binary_norm: np.ndarray) -> np.ndarray:
 
 
 def _extract_texture_features(gray_norm: np.ndarray, binary_norm: np.ndarray) -> np.ndarray:
-    """
-    Compute multi-distance quantized gray transitions and 8-neighbor binary patterns
-    to capture pen pressure, edge smoothness, and micro-texture.
-    """
+
     q = np.clip((gray_norm * 7).astype(np.int32), 0, 7)
     glcm_feats = []
     for dist in (1, 2, 4):
@@ -415,7 +400,7 @@ def load_dataset(dataset_dir: str) -> tuple[np.ndarray, np.ndarray, dict[str, in
 
 
 def build_pipeline(algorithm: str = "svm", min_class_count: int = 3) -> Pipeline:
-    """Create a leak-free Scikit-Learn Pipeline with StandardScaler inside."""
+
     algo = algorithm.lower()
     if algo == "rf":
         clf = RandomForestClassifier(
@@ -500,13 +485,12 @@ def train_and_save(
         "feature_dim": int(X.shape[1]),
     }
 
-
+# Evaluate SVM, Random Forest, and Deep Learning (MLP) using Stratified K-Fold (leak-free via Pipeline).
 def evaluate_dataset(
     dataset_dir: str,
     n_splits: int = 5,
     preloaded: tuple[np.ndarray, np.ndarray, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate SVM, Random Forest, and Deep Learning (MLP) using Stratified K-Fold (leak-free via Pipeline)."""
     X, y, sample_counts = preloaded if preloaded is not None else load_dataset(dataset_dir)
     if len(sample_counts) < 2:
         raise ValueError("Minimal dibutuhkan 2 pemilik berbeda untuk evaluasi.")

@@ -1,7 +1,3 @@
-"""
-Run 5 stratified 80/20 experiments (matching TugasMLD protocol) and print
-Precision, Recall, Accuracy, F1-Score, and Training Time for SVM, Random Forest, and Deep Learning (MLP).
-"""
 import os
 import time
 

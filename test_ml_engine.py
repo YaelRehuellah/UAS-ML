@@ -1,8 +1,3 @@
-"""
-Unit & integration test for ml_engine.py using synthetic handwriting-like strokes.
-Run with: python test_ml_engine.py
-"""
-
 import os
 import shutil
 import tempfile
@@ -57,7 +52,7 @@ def run_tests() -> None:
             for idx in range(5):
                 _generate_sample_image(os.path.join(owner_dir, f"sample_{idx}.png"), style, seed=idx + hash(owner) % 1000)
 
-        # 1. Test preprocessing & feature extraction
+        # Test preprocessing & feature extraction
         sample_path = os.path.join(dataset_dir, "Andi", "sample_0.png")
         gray_norm, binary_img, aspect_ratio = preprocess_image(sample_path)
         assert binary_img.shape[0] <= 64 and binary_img.shape[1] <= 512, f"Unexpected shape: {binary_img.shape}"
@@ -66,7 +61,7 @@ def run_tests() -> None:
         assert feats.shape == (137,), f"Unexpected feature dim: {feats.shape}"
         assert np.all(np.isfinite(feats)), "Features contain NaN or Inf"
 
-        # 2. Test evaluation (SVM vs RF vs Deep Learning MLP)
+        # Test evaluation (SVM vs RF vs Deep Learning MLP)
         eval_res = evaluate_dataset(dataset_dir, n_splits=5)
         assert set(eval_res["models"].keys()) == {"svm", "rf", "mlp"}
         print("Evaluation Results (5-Fold CV):")
@@ -77,13 +72,13 @@ def run_tests() -> None:
             )
             assert metrics["accuracy"] >= 0.8, f"Expected high accuracy on distinct synthetic strokes, got {metrics['accuracy']}"
 
-        # 3. Test training & saving (including Deep Learning MLP)
+        # Test training & saving (including Deep Learning MLP)
         for algo_to_test in ("svm", "mlp"):
             train_summary = train_and_save(dataset_dir, model_path, algorithm=algo_to_test)
             print(f"Train Summary ({algo_to_test.upper()}):", train_summary)
             assert os.path.exists(model_path)
 
-            # 4. Test prediction on unseen test images
+            # Test prediction on unseen test images
             for expected_owner, style in [("Andi", "andi"), ("Budi", "budi"), ("Citra", "citra")]:
                 test_img = os.path.join(tmp_dir, f"unseen_{expected_owner}.png")
                 _generate_sample_image(test_img, style, seed=999)

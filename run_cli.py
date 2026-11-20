@@ -1,13 +1,3 @@
-"""
-Simple CLI tool to train, evaluate, and test handwriting/signature predictions
-before building the web frontend.
-
-Usage:
-  1. Put training images inside: dataset/<OwnerName>/*.jpg (or .png)
-  2. Train & evaluate:          python run_cli.py train
-  3. Predict a new image:       python run_cli.py predict path/to/new_image.jpg
-"""
-
 import argparse
 import os
 
