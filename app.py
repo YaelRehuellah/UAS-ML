@@ -21,7 +21,7 @@ DATASET_DIR = os.path.join(BASE_DIR, "dataset")
 MODEL_PATH = os.path.join(BASE_DIR, "models", "model.joblib")
 
 st.set_page_config(
-    page_title="Identifikasi Tulisan Tangan & Tanda Tangan",
+    page_title="Identifikasi Tulisan Tangan",
     layout="wide",
 )
 
@@ -93,7 +93,7 @@ with st.sidebar:
 
 
 # HEADER UTAMA
-st.title("Identifikasi Pemilik Tulisan Tangan & Tanda Tangan")
+st.title("Identifikasi Pemilik Tulisan Tangan")
 st.caption("Ekstraksi Fitur Independen Teks (Orientasi Goresan, Run-Length, & Tekstur GLCM)")
 
 tab_predict, tab_train, tab_eval = st.tabs(
@@ -102,12 +102,12 @@ tab_predict, tab_train, tab_eval = st.tabs(
 
 # TAB 1: PREDIKSI GAMBAR
 with tab_predict:
-    st.subheader("Uji Identifikasi Tulisan Tangan / Tanda Tangan")
+    st.subheader("Uji Identifikasi Tulisan Tangan")
 
     images_to_predict: list[tuple[str, bytes | str]] = []
 
     uploaded_files = st.file_uploader(
-        "Unggah satu atau beberapa gambar tulisan tangan / tanda tangan",
+        "Unggah satu atau beberapa gambar tulisan tangan",
         type=[ext.lstrip(".") for ext in SUPPORTED_EXTENSIONS],
         accept_multiple_files=True,
     )
