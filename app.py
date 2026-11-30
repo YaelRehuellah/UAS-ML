@@ -31,9 +31,9 @@ ALGO_LABELS = {
     "mlp": "Deep Learning (MLP)",
 }
 
+
 # Membaca metadata model yang tersimpan tanpa mengubah backend.
 def get_model_info() -> dict | None:
-
     if not os.path.exists(MODEL_PATH):
         return None
     try:
@@ -47,9 +47,9 @@ def get_model_info() -> dict | None:
     except Exception:
         return None
 
+
 # Menghitung jumlah file gambar per pemilik di folder dataset/.
 def get_dataset_summary() -> dict[str, int]:
-
     if not os.path.isdir(DATASET_DIR):
         return {}
     counts: dict[str, int] = {}
@@ -66,7 +66,7 @@ def get_dataset_summary() -> dict[str, int]:
     return counts
 
 
-# SIDEBAR: STATUS MODEL & DATASET 
+# SIDEBAR: STATUS MODEL & DATASET
 with st.sidebar:
     st.header("Status Sistem")
     model_info = get_model_info()
@@ -92,7 +92,7 @@ with st.sidebar:
         st.info("Folder `dataset/` masih kosong.")
 
 
-# HEADER UTAMA 
+# HEADER UTAMA
 st.title("Identifikasi Pemilik Tulisan Tangan & Tanda Tangan")
 st.caption("Ekstraksi Fitur Independen Teks (Orientasi Goresan, Run-Length, & Tekstur GLCM)")
 
@@ -101,48 +101,19 @@ tab_predict, tab_train, tab_eval = st.tabs(
 )
 
 # TAB 1: PREDIKSI GAMBAR
-
 with tab_predict:
     st.subheader("Uji Identifikasi Tulisan Tangan / Tanda Tangan")
 
-    input_mode = st.radio(
-        "Sumber Gambar Uji:",
-        ["Upload Gambar Baru", "Pilih dari Folder Uji Proyek (test_images / tes_images2)"],
-        horizontal=True,
-    )
-
     images_to_predict: list[tuple[str, bytes | str]] = []
 
-    if input_mode == "Upload Gambar Baru":
-        uploaded_files = st.file_uploader(
-            "Unggah satu atau beberapa gambar tulisan tangan / tanda tangan",
-            type=[ext.lstrip(".") for ext in SUPPORTED_EXTENSIONS],
-            accept_multiple_files=True,
-        )
-        if uploaded_files:
-            for uf in uploaded_files:
-                images_to_predict.append((uf.name, uf.getvalue()))
-    else:
-        available_folders = [
-            d for d in ("test_images", "tes_images2")
-            if os.path.isdir(os.path.join(BASE_DIR, d))
-        ]
-        if available_folders:
-            selected_folder = st.selectbox("Pilih Folder:", available_folders)
-            folder_path = os.path.join(BASE_DIR, selected_folder)
-            test_files = [
-                f for f in sorted(os.listdir(folder_path))
-                if f.lower().endswith(SUPPORTED_EXTENSIONS)
-            ]
-            selected_files = st.multiselect(
-                "Pilih Gambar Uji:",
-                options=test_files,
-                default=test_files[:1] if test_files else [],
-            )
-            for fname in selected_files:
-                images_to_predict.append((fname, os.path.join(folder_path, fname)))
-        else:
-            st.info("Folder `test_images` atau `tes_images2` tidak ditemukan.")
+    uploaded_files = st.file_uploader(
+        "Unggah satu atau beberapa gambar tulisan tangan / tanda tangan",
+        type=[ext.lstrip(".") for ext in SUPPORTED_EXTENSIONS],
+        accept_multiple_files=True,
+    )
+    if uploaded_files:
+        for uf in uploaded_files:
+            images_to_predict.append((uf.name, uf.getvalue()))
 
     if images_to_predict:
         if not os.path.exists(MODEL_PATH):
@@ -188,7 +159,6 @@ with tab_predict:
 
 
 # TAB 2: DATASET & TRAINING MODEL
-
 with tab_train:
     col_add, col_train = st.columns(2)
 
@@ -250,8 +220,8 @@ with tab_train:
                 except Exception as e:
                     st.error(f"Training gagal: {e}")
 
-# TAB 3: EVALUASI & PERBANDINGAN MODEL
 
+# TAB 3: EVALUASI & PERBANDINGAN MODEL
 with tab_eval:
     st.subheader("Evaluasi Stratified K-Fold Cross Validation")
     st.write(
